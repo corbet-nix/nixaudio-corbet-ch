@@ -4,7 +4,7 @@
 #
 # Two of the three fleet nodes (a laptop and an Arch/CachyOS container, say) are not NixOS, and the
 # audio graph on them is a USER-session concern: PipeWire runs as the logged-in user, its config
-# lives under ~/.config, and the mirroring daemon is a `systemd --user` unit. nixarch's package
+# lives under ~/.config, and nixaudiod is a `systemd --user` unit. nixarch's package
 # reconciler is pacman/AUR convergence only — it has no file-placement or user-unit primitive — so it
 # cannot put any of this in place. home-manager is the mechanism that can.
 #
@@ -28,14 +28,14 @@ let
   cfg = config.nixaudio;
 
   # Under home-manager everything is user-scoped, so the daemon's config lives in the user's own
-  # XDG config dir rather than /etc. The daemon reads NIXAUDIO_FABRIC_CONFIG, so nothing about it
+  # XDG config dir rather than /etc. The daemon reads NIXAUDIO_CONFIG, so nothing about it
   # needs to know which plane placed the file.
-  configRelPath = "nixaudio/fabric.json";
+  configRelPath = "nixaudio/config.json";
   configAbsPath = "${config.xdg.configHome}/${configRelPath}";
   daemonConfigPath =
-    if cfg.fabric.daemon.externalConfigPath == null
+    if cfg.daemon.externalConfigPath == null
     then configAbsPath
-    else cfg.fabric.daemon.externalConfigPath;
+    else cfg.daemon.externalConfigPath;
 in
 {
   imports = [
@@ -47,10 +47,10 @@ in
     ../modules/guard.nix
   ];
 
-  options.nixaudio.fabric.daemon.externalConfigPath = lib.mkOption {
+  options.nixaudio.daemon.externalConfigPath = lib.mkOption {
     type = lib.types.nullOr lib.types.str;
     default = null;
-    example = "/etc/nixaudio/fabric.json";
+    example = "/etc/nixaudio/config.json";
     description = ''
       Existing daemon configuration to use instead of generating a second Home Manager copy.
 
@@ -66,6 +66,13 @@ in
     # this host has to say so -- once, in a file both trees import. ../modules/dropins.nix has the
     # failure that follows from both writing.
     { nixaudio.dropIns = lib.mkDefault "user"; }
+
+    (lib.mkIf cfg.fabric.enable {
+      nixaudio.fabric.transport.command = [
+        "/usr/bin/pw-jack"
+        "${cfg.fabric.transport.package}/bin/jacktrip"
+      ];
+    })
 
     # ── The guard, and why it lives HERE on a non-NixOS host ─────────────────────────────────
     # It is a `systemd --user` unit, and this is the only plane on such a host with a real one.
@@ -127,16 +134,7 @@ in
 
     (lib.mkIf cfg.fabric.enable {
       xdg.configFile =
-        # The PipeWire/WirePlumber drop-ins, only when this plane owns them. Both read from the user's
-        # XDG config dir, which takes precedence over the distro's own /usr/share defaults without
-        # modifying anything pacman owns.
         lib.optionalAttrs (cfg.dropIns == "user") {
-          "pipewire/pipewire.conf.d/50-nixaudio-fabric-loops.conf".text =
-            builtins.toJSON cfg.fabric.pipewireConfig."50-fabric-loops";
-
-          "pipewire/pipewire-pulse.conf.d/50-nixaudio-fabric-listener.conf".text =
-            builtins.toJSON cfg.fabric.pulseConfig."50-fabric-listener";
-
           "wireplumber/wireplumber.conf.d/51-nixaudio-names.conf".text = cfg.namingConfig;
         };
     })
@@ -144,25 +142,24 @@ in
     # The service is intentionally gated on daemon.enable rather than fabric.enable. With an
     # external config, Home Manager does not need to duplicate the host's listener or peer facts at
     # all; it owns only the user-service lifecycle while system-manager owns /etc.
-    (lib.mkIf cfg.fabric.daemon.enable {
-      xdg.configFile = lib.optionalAttrs (cfg.fabric.daemon.externalConfigPath == null) {
-        ${configRelPath}.source = cfg.fabric.daemon.configFile;
+    (lib.mkIf cfg.daemon.enable {
+      home.packages = [ cfg.daemon.package cfg.fabric.transport.package ];
+
+      xdg.configFile = lib.optionalAttrs (cfg.daemon.externalConfigPath == null) {
+        ${configRelPath}.source = cfg.daemon.configFile;
       };
 
       systemd.user.services = {
-        fabric-sync = {
+        nixaudiod = {
           Unit = {
-            Description = "Audio fabric device mirror (nixaudio)";
-            # Wants rather than Requires: pipewire-pulse is socket-activated, and the daemon's own
-            # self-heal path handles a pulse that disappears later. A hard Requires would drag the
-            # daemon down with it and defeat that recovery.
-            After = [ "pipewire-pulse.service" ];
-            Wants = [ "pipewire-pulse.service" ];
+            Description = "nixaudio PipeWire control plane";
+            After = [ "pipewire.service" "wireplumber.service" ];
+            Wants = [ "pipewire.service" "wireplumber.service" ];
           };
 
           Service = {
-            Environment = [ "NIXAUDIO_FABRIC_CONFIG=${daemonConfigPath}" ];
-            ExecStart = "${cfg.fabric.daemon.package}/bin/fabric-sync";
+            Environment = [ "NIXAUDIO_CONFIG=${daemonConfigPath}" "PATH=/usr/bin" ];
+            ExecStart = "${cfg.daemon.package}/bin/nixaudiod";
             Restart = "always";
             RestartSec = 5;
           };
@@ -171,6 +168,24 @@ in
           # a headless node with lingering enabled must still join the fabric with no session at all.
           Install.WantedBy = [ "default.target" ];
         };
+      };
+    })
+
+    (lib.mkIf cfg.tray.enable {
+      home.packages = [ cfg.tray.package ];
+      systemd.user.services.nixaudio-tray = {
+        Unit = {
+          Description = "nixaudio StatusNotifier frontend";
+          After = [ "nixaudiod.service" ];
+          Wants = [ "nixaudiod.service" ];
+          PartOf = [ "graphical-session.target" ];
+        };
+        Service = {
+          ExecStart = "${cfg.tray.package}/bin/nixaudio-tray";
+          Restart = "on-failure";
+          RestartSec = 2;
+        };
+        Install.WantedBy = [ "graphical-session.target" ];
       };
     })
   ];

@@ -53,11 +53,18 @@ in
     # declared audio and no device pool loses its cards to the same D-Bus timeout. The guard UNIT is
     # deliberately absent from this plane -- system-manager never reloads the user manager, so a
     # `systemd --user` unit written here would stay inert until the next login. That half belongs to
-    # the home-manager plane (../home/fabric-sync.nix), which is why nixaudio's own docs call that
+    # the home-manager plane (../home/default.nix), which is why nixaudio's own docs call that
     # plane non-optional on a system-manager host.
     (lib.mkIf (cfg.dropIns == "system" && cfg.guard.wireplumberConfig != "") {
       environment.etc."wireplumber/wireplumber.conf.d/50-nixaudio-reservation.conf".text =
         cfg.guard.wireplumberConfig;
+    })
+
+    (lib.mkIf cfg.fabric.enable {
+      nixaudio.fabric.transport.command = [
+        "/usr/bin/pw-jack"
+        "${cfg.fabric.transport.package}/bin/jacktrip"
+      ];
     })
 
     (lib.mkIf cfg.backend.enable {
@@ -77,25 +84,16 @@ in
     })
 
     (lib.mkIf (cfg.fabric.enable && cfg.dropIns == "system") {
-      environment.etc = {
-        # /etc/pipewire/*.conf.d is read by the distro's PipeWire exactly as /etc/wireplumber is by
-        # WirePlumber, so a system-wide drop-in reaches every user session without touching
-        # dotfiles.
-        "pipewire/pipewire.conf.d/50-nixaudio-fabric-loops.conf".text =
-          builtins.toJSON cfg.fabric.pipewireConfig."50-fabric-loops";
-
-        "pipewire/pipewire-pulse.conf.d/50-nixaudio-fabric-listener.conf".text =
-          builtins.toJSON cfg.fabric.pulseConfig."50-fabric-listener";
-
-        "wireplumber/wireplumber.conf.d/51-nixaudio-names.conf".text = cfg.namingConfig;
-      };
+      environment.etc."wireplumber/wireplumber.conf.d/51-nixaudio-names.conf".text =
+        cfg.namingConfig;
     })
 
     # system-manager owns the host-level fabric facts on Arch: the listener address and peer table
     # are already declared in this tree, so serialise them once into /etc. Home Manager can then run
     # the user service against this file without repeating either value in its separate evaluation.
-    (lib.mkIf (cfg.fabric.enable && cfg.fabric.daemon.enable) {
-      environment.etc."nixaudio/fabric.json".source = cfg.fabric.daemon.configFile;
+    (lib.mkIf cfg.daemon.enable {
+      environment.etc."nixaudio/config.json".source = cfg.daemon.configFile;
+      environment.systemPackages = [ cfg.fabric.transport.package ];
     })
   ];
 }
