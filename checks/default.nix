@@ -1,6 +1,7 @@
 { pkgs, nixpkgs, nixaudioModule, archModule }:
 let
   lib = nixpkgs.lib;
+  nixosRoles = import ../lib/nixos-roles.nix { inherit lib pkgs; };
 
   nixusbStub = { lib, ... }: {
     options.nixusb.devices = lib.mkOption {
@@ -46,11 +47,46 @@ let
 
   evalNixos = extra: lib.evalModules {
     specialArgs = { inherit pkgs; };
-    modules = [ nixaudioModule commonStub { nixaudio.daemon.user = "tester"; } circle ] ++ extra;
+    modules = [
+      nixaudioModule
+      commonStub
+      {
+        nixaudio.daemon.user = "audio-test";
+        nixaudio.rt = {
+          enable = true;
+          group = "studio-audio";
+          memlock = "unlimited";
+        };
+      }
+      circle
+    ] ++ extra;
+  };
+  evalNixosBare = extra: lib.evalModules {
+    specialArgs = { inherit pkgs; };
+    modules = [ nixaudioModule commonStub ] ++ extra;
   };
   evalArch = extra: lib.evalModules {
     specialArgs = { inherit pkgs; };
-    modules = [ archModule commonStub circle ] ++ extra;
+    modules = [
+      archModule
+      commonStub
+      # A foreign-system backend owns this projection. Keep the fixture semantic to NixAudio: the
+      # nixarch repository tests the real package/path resolution without becoming a flake input.
+      ({ config, ... }: {
+        nixaudio.fabric.transport.command = [
+          "${pkgs.pipewire.jack}/bin/pw-jack"
+          "${config.nixaudio.fabric.transport.package}/bin/jacktrip"
+        ];
+      })
+      {
+        nixaudio.rt = {
+          enable = true;
+          group = "studio-audio";
+          memlock = "unlimited";
+        };
+      }
+      circle
+    ] ++ extra;
   };
 
   homeStub = { lib, ... }: {
@@ -66,21 +102,49 @@ let
   };
   evalHome = extra: lib.evalModules {
     specialArgs = { inherit pkgs; };
-    modules = [ ../home/default.nix homeStub circle ] ++ extra;
+    modules = [
+      ../home/default.nix
+      homeStub
+      circle
+      ({ config, ... }: {
+        nixaudio.fabric.transport.command = [
+          "${pkgs.pipewire.jack}/bin/pw-jack"
+          "${config.nixaudio.fabric.transport.package}/bin/jacktrip"
+        ];
+        nixaudio.daemon.toolPath = [ "/platform/bin" ];
+        nixaudio.guard.toolPath = [ "/platform/bin" ];
+      })
+    ] ++ extra;
   };
 
   nixos = evalNixos [
     nixusbStub
     {
-      nixusb.devices.hyperx = {
-        vendorId = "03f0";
-        productId = "06be";
-        serial = "C1V51706C2";
-        description = "HyperX";
+      nixusb.devices.headset = {
+        vendorId = "1234";
+        productId = "abcd";
+        serial = "TEST-SERIAL-0001";
+        description = "Test headset";
         tags = [ "audio" ];
       };
     }
   ];
+  # Real NixOS option types, not commonStub's intentionally opaque attrsets. This catches a
+  # misspelled or removed `services.pipewire.*` projection instead of accepting any shape.
+  realNixosBackend = lib.nixosSystem {
+    system = pkgs.stdenv.hostPlatform.system;
+    modules = [
+      nixaudioModule
+      {
+        system.stateVersion = "26.11";
+        nixaudio.backend = {
+          enable = true;
+          sofFirmware.enable = true;
+        };
+        nixaudio.guard.enable = false;
+      }
+    ];
+  };
   arch = evalArch [ ];
   home = evalHome [ ];
   failed = value: builtins.filter (assertion: !assertion.assertion) value.config.assertions;
@@ -95,8 +159,10 @@ in
   architecture = check "architecture" (
     nixos.config.nixaudio.daemon.settings.node == "alpha"
     && nixos.config.nixaudio.daemon.settings.control.listen == "192.0.2.1"
+    && nixos.config.nixaudio.daemon.settings.control.port == 26300
     && nixos.config.nixaudio.daemon.settings.peers.beta.addresses
     == [ "192.0.2.2" "beta.example.net" ]
+    && nixos.config.nixaudio.daemon.settings.peers.beta.controlPort == 26300
     && nixos.config.nixaudio.daemon.settings.peers.beta.audioPort == 26301
     && nixos.config.nixaudio.daemon.settings.transport.command
     == [
@@ -134,14 +200,48 @@ in
   pipewire-boundary = check "pipewire-boundary" (
     nixos.config.services.pipewire.jack.enable
     && !(nixos.config.services.pipewire ? extraConfig)
-    && builtins.elem "pipewire-jack" arch.config.nixaudio.backend.archPackages
-    && !(builtins.elem "pipewire-zeroconf" arch.config.nixaudio.backend.archPackages)
+    && nixos.config.nixaudio.want == {
+      graph = "pipewire";
+      sessionPolicy = "wireplumber";
+      clientProtocols = [ "alsa" "jack" "pulse" ];
+      diagnostics = [ "alsa" ];
+      firmware = [ ];
+    }
+    && builtins.elem pkgs.alsa-utils nixos.config.environment.systemPackages
+    && !(builtins.elem pkgs.sof-firmware nixos.config.hardware.firmware)
+    && realNixosBackend.config.services.pipewire.enable
+    && realNixosBackend.config.services.pipewire.wireplumber.enable
+    && realNixosBackend.config.services.pipewire.alsa.enable
+    && realNixosBackend.config.services.pipewire.jack.enable
+    && realNixosBackend.config.services.pipewire.pulse.enable
+    && builtins.elem pkgs.alsa-utils realNixosBackend.config.environment.systemPackages
+    && realNixosBackend.config.nixaudio.want.firmware == [ "intel-sof" ]
+    && !(nixosRoles.supports (nixos.config.nixaudio.want // { graph = "unsupported"; }))
+    && !(nixosRoles.supports (nixos.config.nixaudio.want // { clientProtocols = [ "unknown" ]; }))
   );
 
   live-discovery = check "live-discovery" (
-    builtins.attrNames nixos.config.nixaudio.fabric.catalogue == [ "hyperx" ]
-    && nixos.config.nixaudio.fabric.catalogue.hyperx.origin == "local"
-    && !(nixos.config.nixaudio.fabric.catalogue ? "beta.hyperx")
+    builtins.attrNames nixos.config.nixaudio.fabric.catalogue == [ "headset" ]
+    && nixos.config.nixaudio.fabric.catalogue.headset.origin == "local"
+    && !(nixos.config.nixaudio.fabric.catalogue ? "beta.headset")
+  );
+
+  realtime-projection = check "realtime-projection" (
+    builtins.elem "audio" nixos.config.users.users.audio-test.extraGroups
+    && builtins.elem "studio-audio" nixos.config.users.users.audio-test.extraGroups
+    && nixos.config.security.pam.loginLimits == [
+      { domain = "@studio-audio"; type = "-"; item = "rtprio"; value = "95"; }
+      { domain = "@studio-audio"; type = "-"; item = "nice"; value = "-11"; }
+      { domain = "@studio-audio"; type = "-"; item = "memlock"; value = "unlimited"; }
+    ]
+    && arch.config.environment.etc."security/limits.d/50-nixaudio.conf".text
+    == arch.config.nixaudio.rt.limitsConfig
+  );
+
+  user-unit-safety = check "user-unit-safety" (
+    nixos.config.nixaudio.guard.user == "audio-test"
+    && nixos.config.systemd.user.services.nixaudiod.unitConfig.ConditionUser == "audio-test"
+    && nixos.config.systemd.user.services.nixaudio-alsa-guard.unitConfig.ConditionUser == "audio-test"
   );
 
   arch-plane = check "arch-plane" (
@@ -163,6 +263,10 @@ in
       "${home.config.nixaudio.fabric.transport.package}/bin/jacktrip"
     ]
     && home.config.xdg.configFile ? "wireplumber/wireplumber.conf.d/51-nixaudio-names.conf"
+    && home.config.nixaudio.daemon.toolPath == [ "/platform/bin" ]
+    && home.config.nixaudio.guard.toolPath == [ "/platform/bin" ]
+    && builtins.elem "PATH=/platform/bin"
+      home.config.systemd.user.services.nixaudiod.Service.Environment
     && !(home.config.xdg.configFile ? "pipewire/pipewire.conf.d/50-nixaudio-fabric-loops.conf")
     && !(home.config.xdg.configFile ? "pipewire/pipewire-pulse.conf.d/50-nixaudio-fabric-listener.conf")
   );
@@ -171,6 +275,12 @@ in
     failed nixos == [ ]
     && failed arch == [ ]
     && failed home == [ ]
+    && failed (evalNixos [{ nixaudio.fabric.transport.queue = "auto250"; }]) == [ ]
+    && failed (evalNixos [{ nixaudio.fabric.transport.queue = "auto251"; }]) != [ ]
+    && failed (evalNixos [{ nixaudio.fabric.transport.queue = "4"; }]) != [ ]
+    && failed (evalNixos [{ nixaudio.daemon.enable = false; }]) != [ ]
+    && failed (evalNixosBare [{ nixaudio.backend.enable = true; }]) != [ ]
+    && failed (evalNixosBare [{ nixaudio.tray.enable = true; }]) != [ ]
     && failed
       (evalNixos [{
         nixaudio.fabric.peers.alpha = {
