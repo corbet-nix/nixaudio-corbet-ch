@@ -5,13 +5,16 @@ let
   # Only files Cargo consumes belong to the package source. In particular, editing prose or a Nix
   # module must not rebuild the Rust application. Keep all of tests rather than using Crane's
   # default Rust-only filter: the integration harness executes its shell fixtures at runtime.
+  # A flake input with `flake = false` is a source attrset (its outPath is a string with context), not a path,
+  # and lib.fileset accepts only paths: convert once and derive every entry from the path.
+  caudioRoot = /. + builtins.unsafeDiscardStringContext caudioSrc.outPath;
   src = pkgs.lib.fileset.toSource {
-    root = caudioSrc;
+    root = caudioRoot;
     fileset = pkgs.lib.fileset.unions [
-      (caudioSrc + "/Cargo.lock")
-      (caudioSrc + "/Cargo.toml")
-      (caudioSrc + "/src")
-      (caudioSrc + "/tests")
+      (caudioRoot + "/Cargo.lock")
+      (caudioRoot + "/Cargo.toml")
+      (caudioRoot + "/src")
+      (caudioRoot + "/tests")
     ];
   };
 
