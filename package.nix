@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 { pkgs, craneLib, caudioSrc }:
 let
-  # The reusable Rust mechanism lives in corbet-libs/caudio (flake input, FSL).
+  # The reusable Rust mechanism lives in corbet-fsl/caudio (flake input, FSL).
   # Only files Cargo consumes belong to the package source. In particular, editing prose or a Nix
   # module must not rebuild the Rust application. Keep all of tests rather than using Crane's
   # default Rust-only filter: the integration harness executes its shell fixtures at runtime.

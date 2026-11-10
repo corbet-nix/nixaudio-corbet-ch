@@ -7,11 +7,11 @@
         "narHash": "sha256-oGUedaju6poFPlY2GXPjjudF4+EiQRgNKmsF7iUBd1E=",
         "rev": "99386eedf3384dd34dc912e1232dd9f4d335bccd",
         "type": "git",
-        "url": "https://git.corbet.ch/corbet-libs/caudio.git"
+        "url": "https://git.corbet.ch/corbet-fsl/caudio.git"
       },
       "original": {
         "type": "git",
-        "url": "https://git.corbet.ch/corbet-libs/caudio.git"
+        "url": "https://git.corbet.ch/corbet-fsl/caudio.git"
       }
     },
     "crane": {

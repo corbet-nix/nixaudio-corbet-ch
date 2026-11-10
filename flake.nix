@@ -6,9 +6,9 @@
   inputs.crane.url = "github:ipetkov/crane";
   inputs.system-manager.url = "github:numtide/system-manager";
   inputs.system-manager.inputs.nixpkgs.follows = "nixpkgs";
-  # Reusable Rust mechanism lives in corbet-libs/caudio (FSL). This flake
+  # Reusable Rust mechanism lives in corbet-fsl/caudio (FSL). This flake
   # owns the NixOS/system-manager/Home Manager planes that consume it.
-  inputs.caudio.url = "git+https://git.corbet.ch/corbet-libs/caudio.git";
+  inputs.caudio.url = "git+https://git.corbet.ch/corbet-fsl/caudio.git";
   inputs.caudio.flake = false;
 
   # nixusb is deliberately not a flake input.
