@@ -93,7 +93,7 @@
 # ── PLANES: THIS IS A `systemd --user` UNIT, SO IT GOES WHERE USER UNITS GO ─────────────────────
 #
 # Projected by ./nixos.nix and ../home/default.nix, and NOT by ../system-manager/default.nix —
-# the same split nixaudiod follows, for a sharper reason than
+# the same split cmxrd follows, for a sharper reason than
 # symmetry. system-manager can WRITE `/etc/systemd/user/*.service` (a consumer of this flake does
 # exactly that for an ordering shim), but it never reloads the user manager, so a unit it writes is
 # inert until the next login. A guard that only arms itself after the next reboot is not a guard.

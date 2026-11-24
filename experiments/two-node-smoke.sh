@@ -12,9 +12,9 @@ if [[ ${EUID} -ne 0 ]]; then
   exit 2
 fi
 
-audio_user=${NIXAUDIO_TEST_USER:-nixaudio-test}
+audio_user=${CMXR_TEST_USER:-nixaudio-test}
 audio_uid=$(id -u "$audio_user")
-runtime_dir=${NIXAUDIO_TEST_RUNTIME_DIR:-/run/user/$audio_uid}
+runtime_dir=${CMXR_TEST_RUNTIME_DIR:-/run/user/$audio_uid}
 test_tag=$$
 namespace_a="nxaudio-a-$test_tag"
 namespace_b="nxaudio-b-$test_tag"
