@@ -4,7 +4,7 @@
 # WHY THIS EXISTS SEPARATELY FROM THE SYSTEM PLANES
 #
 # On a foreign-system host the audio graph is a USER-session concern: PipeWire runs as the logged-in
-# user, its config lives under ~/.config, and nixaudiod is a `systemd --user` unit. Home Manager is
+# user, its config lives under ~/.config, and cmxrd is a `systemd --user` unit. Home Manager is
 # the mechanism that can place those files and units. The host hub's backend supplies platform
 # package resolution and paths in the same evaluation.
 #
@@ -26,7 +26,7 @@ let
   cfg = config.nixaudio;
 
   # Under home-manager everything is user-scoped, so the daemon's config lives in the user's own
-  # XDG config dir rather than /etc. The daemon reads NIXAUDIO_CONFIG, so nothing about it
+  # XDG config dir rather than /etc. The daemon reads CMXR_CONFIG, so nothing about it
   # needs to know which plane placed the file.
   configRelPath = "nixaudio/config.json";
   configAbsPath = "${config.xdg.configHome}/${configRelPath}";
@@ -141,19 +141,22 @@ in
       };
 
       systemd.user.services = {
-        nixaudiod = {
+        cmxrd = {
           Unit = {
             Description = "nixaudio PipeWire control plane";
             After = [ "pipewire.service" "wireplumber.service" ];
             Wants = [ "pipewire.service" "wireplumber.service" ];
+            # Renamed from nixaudiod: starting this unit stops a still-running predecessor, which
+            # holds the same D-Bus name.
+            Conflicts = [ "nixaudiod.service" ];
           };
 
           Service = {
             Environment =
-              [ "NIXAUDIO_CONFIG=${daemonConfigPath}" ]
+              [ "CMXR_CONFIG=${daemonConfigPath}" ]
               ++ lib.optional (cfg.daemon.toolPath != [ ])
                 "PATH=${lib.concatStringsSep ":" cfg.daemon.toolPath}";
-            ExecStart = "${cfg.daemon.package}/bin/nixaudiod";
+            ExecStart = "${cfg.daemon.package}/bin/cmxrd";
             Restart = "always";
             RestartSec = 5;
           };
@@ -167,15 +170,16 @@ in
 
     (lib.mkIf cfg.tray.enable {
       home.packages = [ cfg.tray.package ];
-      systemd.user.services.nixaudio-tray = {
+      systemd.user.services.cmxr-tray = {
         Unit = {
           Description = "nixaudio StatusNotifier frontend";
-          After = [ "nixaudiod.service" ];
-          Wants = [ "nixaudiod.service" ];
+          After = [ "cmxrd.service" ];
+          Wants = [ "cmxrd.service" ];
+          Conflicts = [ "nixaudio-tray.service" ];
           PartOf = [ "graphical-session.target" ];
         };
         Service = {
-          ExecStart = "${cfg.tray.package}/bin/nixaudio-tray";
+          ExecStart = "${cfg.tray.package}/bin/cmxr-tray";
           Restart = "on-failure";
           RestartSec = 2;
         };

@@ -32,7 +32,7 @@ in
 
     # NixOS installs user units into every user's manager. State the intended owner once and use it
     # for all three mechanisms that make a headless audio session reliable: device access, lingering
-    # and ConditionUser fences on both nixaudiod and the ALSA guard.
+    # and ConditionUser fences on both cmxrd and the ALSA guard.
     (lib.mkIf
       (cfg.daemon.enable && cfg.daemon.user != null)
       {
@@ -43,7 +43,7 @@ in
       })
 
     # The guard may run for a local-only backend with no fabric daemon. Reuse the declared session
-    # owner whenever one exists, independently of whether nixaudiod itself is enabled.
+    # owner whenever one exists, independently of whether cmxrd itself is enabled.
     (lib.mkIf (cfg.daemon.user != null) {
       nixaudio.guard.user = lib.mkDefault cfg.daemon.user;
     })
@@ -164,18 +164,21 @@ in
     (lib.mkIf cfg.daemon.enable {
       environment.systemPackages = [ cfg.daemon.package cfg.fabric.transport.package ];
       environment.etc."nixaudio/config.json".source = cfg.daemon.configFile;
-      systemd.user.services.nixaudiod = {
+      systemd.user.services.cmxrd = {
         description = "nixaudio PipeWire control plane";
         after = [ "pipewire.service" "wireplumber.service" ];
         wants = [ "pipewire.service" "wireplumber.service" ];
         wantedBy = [ "default.target" ];
+        # Renamed from nixaudiod: starting this unit stops a still-running predecessor, which holds
+        # the same D-Bus name, so the switch hands the name over cleanly.
+        conflicts = [ "nixaudiod.service" ];
         # wpctl lives in wireplumber, not pipewire. Without it every default/volume/mute method
         # fails on NixOS while a foreign-system plane with its own backend still appears fine.
         path = [ pkgs.coreutils pkgs.pipewire pkgs.wireplumber ];
-        environment.NIXAUDIO_CONFIG = "/etc/nixaudio/config.json";
+        environment.CMXR_CONFIG = "/etc/nixaudio/config.json";
         unitConfig = lib.optionalAttrs (cfg.daemon.user != null) { ConditionUser = cfg.daemon.user; };
         serviceConfig = {
-          ExecStart = "${cfg.daemon.package}/bin/nixaudiod";
+          ExecStart = "${cfg.daemon.package}/bin/cmxrd";
           Restart = "always";
           RestartSec = 5;
         };
@@ -184,15 +187,16 @@ in
 
     (lib.mkIf cfg.tray.enable {
       environment.systemPackages = [ cfg.tray.package ];
-      systemd.user.services.nixaudio-tray = {
+      systemd.user.services.cmxr-tray = {
         description = "nixaudio StatusNotifier frontend";
-        after = [ "nixaudiod.service" ];
-        wants = [ "nixaudiod.service" ];
+        after = [ "cmxrd.service" ];
+        wants = [ "cmxrd.service" ];
         partOf = [ "graphical-session.target" ];
+        conflicts = [ "nixaudio-tray.service" ];
         wantedBy = [ "graphical-session.target" ];
         unitConfig = lib.optionalAttrs (cfg.daemon.user != null) { ConditionUser = cfg.daemon.user; };
         serviceConfig = {
-          ExecStart = "${cfg.tray.package}/bin/nixaudio-tray";
+          ExecStart = "${cfg.tray.package}/bin/cmxr-tray";
           Restart = "on-failure";
           RestartSec = 2;
         };

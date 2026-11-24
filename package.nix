@@ -1,25 +1,25 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-{ pkgs, craneLib, caudioSrc }:
+{ pkgs, craneLib, cmxrSrc }:
 let
-  # The reusable Rust mechanism lives in corbet-fsl/caudio (flake input, FSL).
+  # The reusable Rust mechanism lives in cmxr (flake input, LGPL; formerly caudio).
   # Only files Cargo consumes belong to the package source. In particular, editing prose or a Nix
   # module must not rebuild the Rust application. Keep all of tests rather than using Crane's
   # default Rust-only filter: the integration harness executes its shell fixtures at runtime.
   # A flake input with `flake = false` is a source attrset (its outPath is a string with context), not a path,
   # and lib.fileset accepts only paths: convert once and derive every entry from the path.
-  caudioRoot = /. + builtins.unsafeDiscardStringContext caudioSrc.outPath;
+  cmxrRoot = /. + builtins.unsafeDiscardStringContext cmxrSrc.outPath;
   src = pkgs.lib.fileset.toSource {
-    root = caudioRoot;
+    root = cmxrRoot;
     fileset = pkgs.lib.fileset.unions [
-      (caudioRoot + "/Cargo.lock")
-      (caudioRoot + "/Cargo.toml")
-      (caudioRoot + "/src")
-      (caudioRoot + "/tests")
+      (cmxrRoot + "/Cargo.lock")
+      (cmxrRoot + "/Cargo.toml")
+      (cmxrRoot + "/src")
+      (cmxrRoot + "/tests")
     ];
   };
 
   commonArgs = {
-    pname = "nixaudio";
+    pname = "cmxr";
     version = "0.2.0";
     inherit src;
 
@@ -39,7 +39,7 @@ in
 craneLib.buildPackage (commonArgs // {
   inherit cargoArtifacts;
 
-  # tests/daemon.rs starts a real nixaudiod on a private session bus, so the sandbox needs a
+  # tests/daemon.rs starts a real cmxrd on a private session bus, so the sandbox needs a
   # dbus-daemon. Everything else those tests reach for -- the fake pw-dump, pw-link, wpctl and
   # jacktrip -- is a shell script in tests/fixtures/bin, and `timeout` comes from stdenv.
   nativeCheckInputs = [ pkgs.dbus ];
@@ -56,6 +56,6 @@ craneLib.buildPackage (commonArgs // {
     description = "Semantic PipeWire control plane and StatusNotifier frontend";
     license = with pkgs.lib.licenses; [ mit asl20 ];
     platforms = pkgs.lib.platforms.linux;
-    mainProgram = "nixaudioctl";
+    mainProgram = "cmxrctl";
   };
 })

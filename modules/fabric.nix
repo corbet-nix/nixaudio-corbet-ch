@@ -29,7 +29,7 @@ in
         default = "127.0.0.1";
         example = "192.0.2.10";
         description = ''
-          Address on which nixaudiod publishes its semantic endpoint manifest. Peers exchange only
+          Address on which cmxrd publishes its semantic endpoint manifest. Peers exchange only
           stable endpoint identities and channel positions here; PipeWire object IDs never leave
           their host.
 
@@ -58,7 +58,7 @@ in
             type = lib.types.nonEmptyListOf lib.types.str;
             example = [ "studio.lan" "studio.example.net" ];
             description = ''
-              Ordered addresses for this peer. nixaudiod uses the first control endpoint that
+              Ordered addresses for this peer. cmxrd uses the first control endpoint that
               answers and starts the JackTrip client against the same address. This is explicit
               transport failover and has no dependency on an overlay product.
             '';

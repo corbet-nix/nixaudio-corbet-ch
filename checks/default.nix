@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-{ pkgs, nixpkgs, nixaudioPackage, nixaudioModule, archModule, homeModule, caudioSrc }:
+{ pkgs, nixpkgs, nixaudioPackage, nixaudioModule, archModule, homeModule, cmxrSrc }:
 let
   lib = nixpkgs.lib;
   nixosRoles = import ../lib/nixos-roles.nix { inherit lib pkgs; };
-  cargoManifest = builtins.fromTOML (builtins.readFile "${caudioSrc}/Cargo.toml");
+  cargoManifest = builtins.fromTOML (builtins.readFile "${cmxrSrc}/Cargo.toml");
 
   nixusbStub = { lib, ... }: {
     options.nixusb.devices = lib.mkOption {
@@ -164,7 +164,7 @@ in
   # hook. Assert the public package surface explicitly so a packaging migration cannot stay green
   # after silently dropping the daemon or tray while the library tests still pass.
   rust-package-outputs =
-    assert nixaudioPackage.meta.mainProgram == "nixaudioctl";
+    assert nixaudioPackage.meta.mainProgram == "cmxrctl";
     assert builtins.elem pkgs.lib.licenses.mit nixaudioPackage.meta.license;
     assert builtins.elem pkgs.lib.licenses.asl20 nixaudioPackage.meta.license;
     assert cargoManifest.profile.release.lto == "thin";
@@ -172,7 +172,7 @@ in
     assert nixaudioPackage ? cargoArtifacts;
     pkgs.runCommand "nixaudio-rust-package-outputs" { } ''
       set -euo pipefail
-      for program in nixaudioctl nixaudiod nixaudio-tray; do
+      for program in cmxrctl cmxrd cmxr-tray; do
         test -x "${nixaudioPackage}/bin/$program"
       done
       touch "$out"
@@ -212,7 +212,7 @@ in
   # ships in wireplumber, not pipewire, which is exactly the kind of split a unit test cannot see.
   daemon-tooling = check "daemon-tooling" (
     let
-      path = nixos.config.systemd.user.services.nixaudiod.path;
+      path = nixos.config.systemd.user.services.cmxrd.path;
     in
     builtins.elem pkgs.coreutils path
     && builtins.elem pkgs.pipewire path
@@ -275,8 +275,10 @@ in
 
   user-unit-safety = check "user-unit-safety" (
     nixos.config.nixaudio.guard.user == "audio-test"
-    && nixos.config.systemd.user.services.nixaudiod.unitConfig.ConditionUser == "audio-test"
+    && nixos.config.systemd.user.services.cmxrd.unitConfig.ConditionUser == "audio-test"
     && nixos.config.systemd.user.services.nixaudio-alsa-guard.unitConfig.ConditionUser == "audio-test"
+    && nixos.config.systemd.user.services.cmxrd.conflicts == [ "nixaudiod.service" ]
+    && !(nixos.config.systemd.user.services ? nixaudiod)
   );
 
   arch-plane = check "arch-plane" (
@@ -301,7 +303,7 @@ in
     && home.config.nixaudio.daemon.toolPath == [ "/platform/bin" ]
     && home.config.nixaudio.guard.toolPath == [ "/platform/bin" ]
     && builtins.elem "PATH=/platform/bin"
-      home.config.systemd.user.services.nixaudiod.Service.Environment
+      home.config.systemd.user.services.cmxrd.Service.Environment
     && !(home.config.xdg.configFile ? "pipewire/pipewire.conf.d/50-nixaudio-fabric-loops.conf")
     && !(home.config.xdg.configFile ? "pipewire/pipewire-pulse.conf.d/50-nixaudio-fabric-listener.conf")
   );

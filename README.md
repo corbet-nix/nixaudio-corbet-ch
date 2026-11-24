@@ -34,8 +34,8 @@ application stream
 |---|---|---|
 | PipeWire + WirePlumber | each host's live devices, streams, ports, mixing and local policy | WAN transport or fleet identity |
 | upstream JackTrip 3.0.0 | low-latency multichannel UDP media, jitter buffering and packet redundancy | device discovery, UI or remembered routes |
-| `nixaudiod` | semantic IDs, live manifests, peer supervision, channel allocation, PipeWire links, state and D-Bus | audio encoding or a second media graph |
-| `nixaudio-tray` | StatusNotifier UI over the daemon API | direct PipeWire or JackTrip control |
+| `cmxrd` | semantic IDs, live manifests, peer supervision, channel allocation, PipeWire links, state and D-Bus | audio encoding or a second media graph |
+| `cmxr-tray` | StatusNotifier UI over the daemon API | direct PipeWire or JackTrip control |
 | Nix modules | packages, stable node/device identity, circle membership, addresses, ports and units | live routing intent |
 
 There is one direct bidirectional JackTrip process per peer pair, not per stream and not per output.
@@ -69,7 +69,7 @@ PipeWire performs the actual n-to-n mixing at both ends.
 
 `local.speakers` means an output on this machine; `studio.hyperx` means the HyperX output announced
 live by peer `studio`. A stream may target several of them. PipeWire numeric IDs appear in
-`nixaudioctl inspect` only for diagnosis.
+`cmxrctl inspect` only for diagnosis.
 
 The session D-Bus service is `ch.corbet.NixAudio2`, object `/ch/corbet/NixAudio2`, API version 2.
 
@@ -88,10 +88,10 @@ Pinning a stream to a peer that is currently asleep is legal, and deliberately s
 set is intent, and intent that could not outlive an outage would be a live link with a longer name.
 
 ```bash
-nixaudioctl inspect
-nixaudioctl default-output archlxc.hyperx.analog_stereo
-nixaudioctl route stream:123 local.speakers.analog_stereo archlxc.hyperx.analog_stereo
-nixaudioctl mute stream:123 on
+cmxrctl inspect
+cmxrctl default-output archlxc.hyperx.analog_stereo
+cmxrctl route stream:123 local.speakers.analog_stereo archlxc.hyperx.analog_stereo
+cmxrctl mute stream:123 on
 ```
 
 ## Declarative use
@@ -247,12 +247,15 @@ for the MIT/GPL portions.
 ## Mechanism source
 
 The Rust mechanism (daemon, tray, CLI, harness) lives in
-[`corbet-libs/caudio`](https://github.com/corbet-libs/caudio) (FSL-1.1-ALv2)
-and is consumed here as the `caudio` flake input. This repository owns the
+[`cmxr`](https://git.corbet.ch/corbet-fsl/caudio.git) (LGPL-3.0-or-later with
+the linking exception; formerly `caudio`) and is consumed here as the `cmxr`
+flake input. This repository owns the
 NixOS, system-manager, and Home Manager planes, the JackTrip packaging, and
-the checks that bind them to the built package. Binary and option names are
-unchanged.
+the checks that bind them to the built package. The binaries and units follow the
+crate (`cmxrd`, `cmxrctl`, `cmxr-tray`); `nixaudio.*` option names, the D-Bus name
+`ch.corbet.NixAudio2` and `/etc/nixaudio/config.json` are unchanged. Activation stops the old
+`nixaudiod` and `nixaudio-tray` user units (`Conflicts=`) before the new ones start.
 
 ## Licence
 
-Outbound licence of the Nix code in this repository is `MIT OR Apache-2.0`. See `LICENSE-MIT` and `LICENSE-APACHE`; every source file carries `SPDX-License-Identifier: MIT OR Apache-2.0`. The Rust sources consumed via the `caudio` input carry their own FSL-1.1-ALv2 licence from that repository.
+Outbound licence of the Nix code in this repository is `MIT OR Apache-2.0`. See `LICENSE-MIT` and `LICENSE-APACHE`; every source file carries `SPDX-License-Identifier: MIT OR Apache-2.0`. The Rust sources consumed via the `cmxr` input carry their own FSL-1.1-ALv2 licence from that repository.

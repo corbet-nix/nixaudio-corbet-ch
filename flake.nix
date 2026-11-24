@@ -6,17 +6,17 @@
   inputs.crane.url = "github:ipetkov/crane";
   inputs.system-manager.url = "github:numtide/system-manager";
   inputs.system-manager.inputs.nixpkgs.follows = "nixpkgs";
-  # Reusable Rust mechanism lives in corbet-fsl/caudio (FSL). This flake
+  # Reusable Rust mechanism lives in cmxr, formerly caudio (LGPL). This flake
   # owns the NixOS/system-manager/Home Manager planes that consume it.
-  inputs.caudio.url = "git+https://git.corbet.ch/corbet-fsl/caudio.git";
-  inputs.caudio.flake = false;
+  inputs.cmxr.url = "git+https://git.corbet.ch/corbet-fsl/caudio.git";
+  inputs.cmxr.flake = false;
 
   # nixusb is deliberately not a flake input.
   #
   # A host that composes nixusb gets stable USB identity from its shared inventory. Peer membership
   # is always explicit nixaudio data: an audio circle must not silently grow whenever a generic
   # network peer appears, and no overlay product is part of the transport contract.
-  outputs = { self, nixpkgs, crane, system-manager, caudio }:
+  outputs = { self, nixpkgs, crane, system-manager, cmxr }:
     let
       lib = nixpkgs.lib;
       supportedSystems = [ "x86_64-linux" "aarch64-linux" ];
@@ -25,7 +25,7 @@
       nixaudioPackageFor = pkgs: import ./package.nix {
         inherit pkgs;
         craneLib = crane.mkLib pkgs;
-        caudioSrc = caudio;
+        cmxrSrc = cmxr;
       };
       withNixaudioPackage = module: { pkgs, ... }: {
         imports = [ module ];
@@ -91,7 +91,7 @@
         import ./checks {
           inherit pkgs;
           inherit nixpkgs;
-          caudioSrc = caudio;
+          cmxrSrc = cmxr;
           nixaudioPackage = nixaudioPackageFor pkgs;
           nixaudioModule = self.nixosModules.nixaudio;
           archModule = self.systemManagerModules.nixaudio;

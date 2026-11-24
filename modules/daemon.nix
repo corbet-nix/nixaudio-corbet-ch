@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# nixaudiod is the single runtime owner of the live PipeWire graph. Nix owns its executable,
+# cmxrd is the single runtime owner of the live PipeWire graph. Nix owns its executable,
 # declared device/peer vocabulary and service lifecycle; remembered routes remain user state.
 { lib, config, pkgs, nixaudioPackage, ... }:
 let
@@ -33,13 +33,13 @@ in
         type = lib.types.bool;
         default = cfg.fabric.enable;
         defaultText = lib.literalExpression "config.nixaudio.fabric.enable";
-        description = "Run nixaudiod, the sole owner of live graph observation, routing and fabric reconciliation.";
+        description = "Run cmxrd, the sole owner of live graph observation, routing and fabric reconciliation.";
       };
       package = lib.mkOption {
         type = lib.types.package;
         default = nixaudioPackage;
         defaultText = lib.literalExpression "the nixaudio Rust package from this flake";
-        description = "Package providing nixaudiod, nixaudioctl and nixaudio-tray.";
+        description = "Package providing cmxrd, cmxrctl and cmxr-tray.";
       };
       user = lib.mkOption {
         type = lib.types.nullOr lib.types.nonEmptyStr;
@@ -64,14 +64,14 @@ in
         type = lib.types.attrsOf lib.types.unspecified;
         readOnly = true;
         default = daemonConfig;
-        description = "Effective nixaudiod configuration as pure data.";
+        description = "Effective cmxrd configuration as pure data.";
       };
       configFile = lib.mkOption {
         type = lib.types.path;
         internal = true;
         readOnly = true;
         default = (pkgs.formats.json { }).generate "nixaudio.json" cfg.daemon.settings;
-        description = "Serialised nixaudiod configuration.";
+        description = "Serialised cmxrd configuration.";
       };
     };
 
@@ -81,7 +81,7 @@ in
         type = lib.types.package;
         default = cfg.daemon.package;
         defaultText = lib.literalExpression "config.nixaudio.daemon.package";
-        description = "Package providing nixaudio-tray.";
+        description = "Package providing cmxr-tray.";
       };
     };
   };
