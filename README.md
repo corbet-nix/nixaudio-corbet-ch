@@ -1,121 +1,75 @@
 # nixaudio
 
-`nixaudio` presents the audio of several Linux machines as one small semantic system. Applications
-remain ordinary PipeWire clients. [JackTrip](https://github.com/jacktrip/jacktrip) carries real-time
-audio between machines. Rust owns the product behavior around both.
+`nixaudio` is the Nix plane for a fleet-wide audio fabric. It gives every declared audio device a
+stable semantic name, joins several hosts' PipeWire graphs into one pool addressed by name, and
+supervises the upstream JackTrip processes that carry the media between peers. The repository
+contains the NixOS, system-manager and Home Manager modules, the pinned JackTrip package, and the
+checks that bind the modules to the built package. The Rust daemon, CLI and tray are not in this
+repository; they are built from the `cmxr` flake input.
 
-## User story
+A local session remains an ordinary PipeWire/WirePlumber session. Audio travels
+`application -> local PipeWire -> JackTrip -> UDP -> JackTrip -> remote PipeWire -> output`, with one
+JackTrip process per peer pair.
 
-The tray lists every active playback stream and lets the user choose one or more outputs with
-`device.output` names:
+## Repository layout
 
-| Source | Output choices |
+| Path | Contents |
 |---|---|
-| Firefox · video | `local.speakers`, `archlxc.hyperx`, `server.devhome` |
-| Music player · album | `local.hyperx`, `server.devhome` |
+| `modules/` | Portable core (devices, fabric, catalogue, daemon, guard, monitor, realtime limits, backend contract) and the NixOS projection |
+| `system-manager/` | system-manager projection: host-level `/etc` files |
+| `home/` | Home Manager projection: user-session files and units |
+| `lib/nixos-roles.nix` | Resolution of the `nixaudio.want` contract against nixpkgs |
+| `package.nix` | Crane build of the Rust package from the `cmxr` input |
+| `jacktrip-package.nix` | Source-pinned headless build of upstream JackTrip 3.0.0 |
+| `checks/` | Flake checks |
+| `experiments/`, `studies/`, `BEHAVIORS.md` | Measured results, design notes and product goals |
 
-Each stream also has volume and mute controls. The top level shows the default output, default
-microphone, health, and circle membership. PipeWire IDs, JackTrip channels and reconnect mechanics
-remain diagnostic details.
-
-## Architecture
-
-```text
-application stream
-  -> local PipeWire links
-  -> JackTrip send channel slice
-  -> one multichannel UDP session for that peer
-  -> JackTrip receive channel slice
-  -> remote PipeWire links
-  -> physical or virtual output
-```
-
-| Component | Owns | Does not own |
-|---|---|---|
-| PipeWire + WirePlumber | each host's live devices, streams, ports, mixing and local policy | WAN transport or fleet identity |
-| upstream JackTrip 3.0.0 | low-latency multichannel UDP media, jitter buffering and packet redundancy | device discovery, UI or remembered routes |
-| `cmxrd` | semantic IDs, live manifests, peer supervision, channel allocation, PipeWire links, state and D-Bus | audio encoding or a second media graph |
-| `cmxr-tray` | StatusNotifier UI over the daemon API | direct PipeWire or JackTrip control |
-| Nix modules | packages, stable node/device identity, circle membership, addresses, ports and units | live routing intent |
-
-There is one direct bidirectional JackTrip process per peer pair, not per stream and not per output.
-All outputs owned by the receiving peer occupy deterministic channel slices inside that session.
-PipeWire performs the actual n-to-n mixing at both ends.
-
-## Current implementation
-
-| Capability | State |
-|---|---|
-| Stable local device identity | WirePlumber rules derive semantic names from declared USB or explicit hardware identity |
-| Live graph and hotplug | `pw-dump --monitor`, rebuilt into a versioned snapshot and emitted over D-Bus |
-| Per-stream n-to-n routing | native `pw-link` links; remembered by application/media intent rather than volatile node ID |
-| Streams nobody routed | left alone. A stream with no route of its own belongs to PipeWire's local policy, which already places it on the default; nixaudio does not re-assert that every pass, so moving a stream in `pavucontrol`, `wpctl` or a desktop's own settings STAYS moved. The one exception is a remote default, where there is no local sink for `wpctl` to select and linking each unrouted stream to the peer's channel slice is the entire implementation of it |
-| Local defaults, volume and mute | implemented through `wpctl` |
-| Cross-host output discovery | live peer manifests; no evaluation-time guesses or fake sinks |
-| Cross-host media | pinned upstream JackTrip 3.0.0 through PipeWire's JACK compatibility layer; proven end to end between two hosts |
-| Multiplexing | one asymmetric multichannel connection per peer, with deterministic endpoint slices. Slices are allocated for EVERY endpoint a peer advertises, routed or not, so the width is a property of what exists rather than of what is in use: a host advertising seven stereo outputs is sent fourteen channels whether or not anything plays. The cost is continuous — measured at 16 Mbit/s outbound on a host with no routes at all — and it is what the datagram budget below has to be reconciled with |
-| Per-link transport tuning | period, sample resolution, queue depth and packet redundancy are properties of one peer link, not of the host, because a peer on the same switch and a peer on a hotspot need different answers at the same time. `queue` defaults to `auto`, which lets JackTrip's Regulator size the buffer from the link it observes instead of a fixed tolerance |
-| A peer that comes and goes | presence belongs to the PEER, not to a transport process: an endpoint is usable only while its peer answers and a session for it is held. Going away takes three consecutive missed probes, about six seconds, so a control-plane blip is not an outage; coming back takes one answer |
-| Routes that outlive an outage | a route is remembered as intent and the intent is never overwritten. While its destination is away the stream plays on something audible here, and it reclaims the destination unprompted when the peer returns. A remembered default output follows the same rule |
-| Reaching a peer that moved | the peer's declared addresses are tried until one answers, and the media session follows to that address with the peer's name, endpoints and routes unchanged. One LAN is the only proven ground; roaming, NAT traversal and relaying are not claimed |
-| Process supervision | JackTrip workers that died, whose command changed, or whose peer left the configuration are restarted or reaped on every pass; one that refuses to stay up is retried with a growing pause rather than respawned in a loop |
-| Health | a single status that can genuinely go red: `error` while the daemon cannot read the PipeWire graph and is therefore serving a snapshot about the past, or while the host has no local devices at all; `degraded` while a peer cannot carry audio. A declared device that is currently plugged into a different host is reported as absent, not as a fault — the same declaration is deliberately made on every host the hardware can roam to |
-| Frontend | tray defaults, stream volume/mute, route checkboxes and peer state |
-| Remote output level control | not available, and reported as absent rather than guessed. The manifest carries no level or mute, so a peer's endpoint publishes `null` for both instead of a plausible `1.0`, and setting one is refused rather than silently dropped |
-| Remote microphone consumption | UNREACHABLE by construction, not merely unexposed. A host publishes its inputs in the manifest and a peer parses them, but session planning allocates channels from outputs only, so no channel ever carries a remote input in either direction. The field is honest about what exists and misleading about what works; closing that is a protocol change, not a UI one |
-| Internet authentication/encryption | not yet; the first slice is trusted-LAN only |
-
-## Naming and API
-
-`local.speakers` means an output on this machine; `studio.hyperx` means the HyperX output announced
-live by peer `studio`. A stream may target several of them. PipeWire numeric IDs appear in
-`cmxrctl inspect` only for diagnosis.
-
-The session D-Bus service is `ch.corbet.NixAudio2`, object `/ch/corbet/NixAudio2`, API version 2.
-
-| Method | Meaning |
-|---|---|
-| `Inspect()` | complete semantic snapshot as JSON |
-| `Route(stream, outputs[])` | replace one stream's explicit target set |
-| `ClearRoute(stream)` | make the stream follow nixaudio's default output |
-| `SetDefaultOutput(endpoint)` | remember the default output, local or remote |
-| `SetDefaultInput(endpoint)` | remember the local default microphone |
-| `SetVolume(object, value)` | set local stream or endpoint volume from `0.0` through `1.5` |
-| `SetMuted(object, bool)` | set local stream or endpoint mute |
-| `Changed(revision)` | notify clients after a semantic graph change |
-
-Pinning a stream to a peer that is currently asleep is legal, and deliberately so: a route the user
-set is intent, and intent that could not outlive an outage would be a live link with a longer name.
-
-```bash
-cmxrctl inspect
-cmxrctl default-output archlxc.hyperx.analog_stereo
-cmxrctl route stream:123 local.speakers.analog_stereo archlxc.hyperx.analog_stereo
-cmxrctl mute stream:123 on
-```
-
-## Declarative use
+## Flake outputs
 
 | Output | Use |
 |---|---|
-| `nixosModules.nixaudio` | complete NixOS plane |
-| `systemManagerModules.nixaudio` | system-manager host facts and `/etc` mechanism |
-| `homeManagerModules.nixaudio` | Home Manager user daemon and tray mechanism |
-| `packages.<system>.nixaudio` | Rust daemon, CLI and tray |
-| `packages.<system>.jacktrip` | pinned upstream JackTrip 3.0.0 |
+| `nixosModules.nixaudio` (alias `nixosModules.default`) | Complete NixOS plane |
+| `systemManagerModules.nixaudio` (alias `systemManagerModules.default`) | system-manager plane: host facts and `/etc` files |
+| `homeManagerModules.nixaudio` (alias `homeManagerModules.default`) | Home Manager plane: user service, tray and user config |
+| `lib.nixosRoles` | Pure helper resolving the `nixaudio.want` contract against a package set |
+| `packages.<system>.nixaudio` | Default package: `cmxrd`, `cmxrctl` and `cmxr-tray` |
+| `packages.<system>.jacktrip` | Pinned upstream JackTrip 3.0.0 |
+| `packages.<system>.alsa-guard` | Generated `nixaudio-alsa-guard` probe |
+| `packages.<system>.fabric-health` | Generated `nixaudio-health` probe |
+| `packages.<system>.default` | Alias for `nixaudio` |
+| `checks.<system>.*` | See [Checks and tests](#checks-and-tests) |
+| `formatter.<system>` | `nixpkgs-fmt` |
+
+A host composes exactly one system plane and, where needed, the Home Manager plane:
+
+| Plane | Module | Imports |
+|---|---|---|
+| NixOS | `modules/default.nix` | devices, drop-in ownership, fabric, catalogue, daemon, guard, monitor, realtime limits, backend contract, NixOS projection, NixOS backend |
+| system-manager | `system-manager/default.nix` | devices, drop-in ownership, fabric, catalogue, daemon, guard, realtime limits, backend contract |
+| Home Manager | `home/default.nix` | devices, drop-in ownership, fabric, catalogue, daemon, guard, backend contract, plus `daemon.externalConfigPath` |
+
+Consequently `nixaudio.rt.*` and `nixaudio.fabric.healthCheck` exist on the NixOS and (for `rt`)
+system-manager planes but not on the Home Manager plane, and `nixaudio.daemon.externalConfigPath`
+exists only on the Home Manager plane.
+
+## Usage
+
+NixOS:
 
 ```nix
 {
+  imports = [ inputs.nixaudio.nixosModules.nixaudio ];
+
   nixaudio = {
-    daemon.user = "alice"; # NixOS only
+    daemon.user = "user";
     tray.enable = true;
 
     fabric = {
       enable = true;
-      node = "laptop";
-      control.listen = "192.168.1.10";
-      peers.studio = {
-        addresses = [ "192.168.1.20" ];
+      node = "host-a";
+      control.listen = "192.0.2.10";
+      peers.host-b = {
+        addresses = [ "192.0.2.20" ];
         audioPort = 26301;
       };
     };
@@ -123,138 +77,227 @@ cmxrctl mute stream:123 on
 }
 ```
 
-`control.port` defaults to 26300. `audioPort` has no default and belongs to the unordered peer
-PAIR: both ends declare the same number, and each host gives every peer a distinct one, which is
-what allows one independently supervised JackTrip process per peer. `transport.period`,
-`bitResolution`, `queue` and `redundancy` may be set host-wide and overridden per peer.
+`nixaudio.daemon.enable` defaults to `nixaudio.fabric.enable`. `nixaudio.daemon.user` must name the
+session owner on NixOS whenever the daemon or tray is enabled. Both ends of a peer pair declare the
+same `audioPort`; a host gives each of its peers a distinct one.
 
-A foreign-system host composes the system-manager and Home Manager planes with its host hub's
-platform backend. The system plane writes `/etc/nixaudio/config.json`; Home Manager points its
-user service at it:
+A foreign-system host composes the system-manager plane for host facts and the Home Manager plane
+for user units; the host hub's platform backend supplies package resolution and command paths. Home
+Manager can consume the system-manager configuration file instead of generating a second copy:
 
 ```nix
-nixaudio.daemon.externalConfigPath = "/etc/nixaudio/config.json";
+{
+  imports = [ inputs.nixaudio.homeManagerModules.nixaudio ];
+
+  nixaudio.daemon.externalConfigPath = "/etc/nixaudio/config.json";
+}
 ```
 
-NixAudio publishes the semantic backend contract as read-only `nixaudio.want`; it contains no
-package names or binary paths. Its NixOS backend resolves the contract through nixpkgs and NixOS
-options. A foreign host hub resolves the same roles into its own packages and command paths without
-becoming a NixAudio flake dependency.
+`nixaudio.dropIns` has no default of its own. The NixOS and system-manager planes default it to
+`"system"`, Home Manager to `"user"`; a host that composes both planes sets it to one owner so only
+one plane installs the WirePlumber fragments.
 
-The JackTrip transport needs one special projection: it runs under nixpkgs' own `pw-jack` because
-the shim has to be ABI-matched to the Nix-built binary it redirects. This is not a second sound
-server: `pw-jack` ships no daemon, and libjack speaks the PipeWire protocol to whichever PipeWire
-already holds the session socket. The active platform backend owns that command, alongside the
-package decision that makes it correct.
+## Options
+
+### Device identity — `modules/devices.nix`
+
+USB devices are not declared here: they come from `nixusb.devices` whenever nixusb is composed,
+filtered by `nixaudio.usbTag`. Names are carried in generated WirePlumber rules that match stable USB
+identity or explicit properties.
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixaudio.usbTag` | string | `"audio"` | Tag in `nixusb.devices.<name>.tags` that marks a USB device as audio |
+| `nixaudio.devices` | attrset of submodule | `{ }` | Non-USB devices declared directly (internal codec, virtual sink, other bus) |
+| `nixaudio.devices.<name>.description` | string | attribute name | Description shown locally and in the live endpoint manifest |
+| `nixaudio.devices.<name>.match` | attrset of string | — (required) | WirePlumber matcher properties; prefix a value with `~` for a regex |
+| `nixaudio.restoreDefaultTargets` | bool | `true` | Keep WirePlumber's `node.restore-default-targets`; `false` generates a settings block that disables it |
+| `nixaudio.priorities` | attrset of submodule | `{ }` | Per-device default sink/source priority overrides, keyed by device name |
+| `nixaudio.priorities.<name>.sink` | `null`, positive integer, or `{ priority; profile; }` | `null` | `priority.session` for the device's sink node(s); `null` leaves WirePlumber's heuristic alone |
+| `nixaudio.priorities.<name>.sink.priority` | positive integer | — (required in attrset form) | The `priority.session` value |
+| `nixaudio.priorities.<name>.sink.profile` | null or string | `null` | Narrow the priority to one node by `device.profile.name` |
+| `nixaudio.priorities.<name>.source` | `null`, positive integer, or `{ priority; profile; }` | `null` | `priority.session` for the device's source node(s) |
+| `nixaudio.priorities.<name>.source.priority` | positive integer | — (required in attrset form) | The `priority.session` value |
+| `nixaudio.priorities.<name>.source.profile` | null or string | `null` | Narrow the priority to one node by `device.profile.name` |
+| `nixaudio.namingConfig` | lines | generated | Internal, read-only: rendered WirePlumber naming rules |
+| `nixaudio.resolvedDevices` | list | generated | Internal, read-only: merged USB-derived and explicitly declared devices, each with `source` and `priority` |
+
+### Drop-in ownership — `modules/dropins.nix`
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixaudio.dropIns` | enum `"system"` or `"user"` | plane-supplied (`"system"` on NixOS and system-manager, `"user"` on Home Manager) | Which plane installs the generated WirePlumber naming rules |
+
+### Fabric — `modules/fabric.nix`, `modules/catalogue.nix`, `modules/monitor.nix`
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixaudio.fabric.enable` | bool | `false` | Enable the cross-host PipeWire graph |
+| `nixaudio.fabric.node` | string | `""` | Stable member name in the circle; must match `[a-z0-9][a-z0-9-]*` |
+| `nixaudio.fabric.control.listen` | string | `"127.0.0.1"` | Address on which `cmxrd` publishes its endpoint manifest |
+| `nixaudio.fabric.control.port` | port | `26300` | TCP port of the peer-control protocol |
+| `nixaudio.fabric.peers` | attrset of submodule | `{ }` | Directly connected peers |
+| `nixaudio.fabric.peers.<name>.addresses` | non-empty list of string | — (required) | Ordered addresses tried until one answers |
+| `nixaudio.fabric.peers.<name>.controlPort` | port | `nixaudio.fabric.control.port` | The peer's control port |
+| `nixaudio.fabric.peers.<name>.audioPort` | port | — (required) | UDP port for this peer pair; both ends declare the same value |
+| `nixaudio.fabric.peers.<name>.transport` | submodule | `{ }` | Per-link overrides of the host-wide transport defaults |
+| `nixaudio.fabric.peers.<name>.transport.period` | null or positive integer | `null` | Override this link's period, in samples |
+| `nixaudio.fabric.peers.<name>.transport.bitResolution` | null or enum `8`, `16`, `24`, `32` | `null` | Override this link's network sample resolution |
+| `nixaudio.fabric.peers.<name>.transport.queue` | null or string matching `auto\|auto[0-9]+\|[0-9]+` | `null` | Override this link's JackTrip `-q` |
+| `nixaudio.fabric.peers.<name>.transport.redundancy` | null or positive integer | `null` | Override this link's UDP packet redundancy |
+| `nixaudio.fabric.transport.package` | package | pinned JackTrip package | Package used for cross-host media |
+| `nixaudio.fabric.transport.command` | list of string | `[ ]` | Internal: plane-specific JackTrip command prefix; must be non-empty when the fabric is enabled |
+| `nixaudio.fabric.transport.sampleRate` | positive integer | `48000` | JackTrip sample rate in Hz |
+| `nixaudio.fabric.transport.period` | positive integer | `128` | PipeWire/JACK period size in samples |
+| `nixaudio.fabric.transport.bitResolution` | enum `8`, `16`, `24`, `32` | `16` | JackTrip network sample resolution |
+| `nixaudio.fabric.transport.queue` | string matching `auto\|auto[0-9]+\|[0-9]+` | `"auto"` | JackTrip `-q`; `auto` adapts, `auto<N>` seeds N ms, a bare number is a fixed N ms tolerance |
+| `nixaudio.fabric.transport.redundancy` | positive integer | `1` | JackTrip UDP packet redundancy factor |
+| `nixaudio.fabric.healthCheck` | package | generated `nixaudio-health` probe | Read-only user-session health probe; present on the NixOS plane |
+| `nixaudio.fabric.catalogue` | attrset of submodule | generated from `nixaudio.resolvedDevices` | Read-only table of local declared devices; remote endpoints are runtime facts |
+| `nixaudio.fabric.catalogue.<name>.origin` | enum `"local"` | generated | Catalogue entry field |
+| `nixaudio.fabric.catalogue.<name>.peer` | null or string | generated | Catalogue entry field; always `null` at evaluation time |
+| `nixaudio.fabric.catalogue.<name>.device` | string | generated | Device name |
+| `nixaudio.fabric.catalogue.<name>.description` | null or string | generated | Device description |
+| `nixaudio.fabric.catalogue.<name>.known` | enum `"declared"` | generated | Catalogue entry field |
+
+### Daemon and tray — `modules/daemon.nix`, `home/default.nix`
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixaudio.daemon.enable` | bool | `nixaudio.fabric.enable` | Run `cmxrd` |
+| `nixaudio.daemon.package` | package | the flake's `nixaudio` package | Package providing `cmxrd`, `cmxrctl` and `cmxr-tray` |
+| `nixaudio.daemon.user` | null or non-empty string | `null` | NixOS user whose session PipeWire graph the user services own; required on NixOS when the daemon or tray is enabled |
+| `nixaudio.daemon.toolPath` | list of string | `[ ]` | Command search path supplied by the deployment backend; empty means the plane's native service PATH |
+| `nixaudio.daemon.settings` | attrset | computed from the fabric | Read-only effective `cmxrd` configuration as pure data |
+| `nixaudio.daemon.configFile` | path | generated JSON | Internal, read-only serialised `cmxrd` configuration |
+| `nixaudio.tray.enable` | bool | `false` | Run the StatusNotifier tray frontend |
+| `nixaudio.tray.package` | package | `nixaudio.daemon.package` | Package providing `cmxr-tray` |
+| `nixaudio.daemon.externalConfigPath` | null or string | `null` | Home Manager only: existing daemon configuration to use instead of generating an XDG copy |
+
+### WirePlumber guard — `modules/guard.nix`
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixaudio.guard.enable` | bool | `nixaudio.backend.enable` (or `nixaudio.fabric.enable` where `backend.nix` is not composed) | Repair a WirePlumber that is running with no ALSA devices while the kernel has cards |
+| `nixaudio.guard.user` | null or non-empty string | `null` | Used as `ConditionUser=` on the NixOS plane |
+| `nixaudio.guard.settleSeconds` | positive integer | `20` | Seconds to keep re-checking before concluding the graph is empty |
+| `nixaudio.guard.maxRepairs` | positive integer | `3` | Restarts allowed within `repairWindow` before the unit fails |
+| `nixaudio.guard.repairWindow` | positive integer | `3600` | Window in seconds over which repairs are counted |
+| `nixaudio.guard.interval` | null or string | `"5min"` | Timer cadence (`OnUnitActiveSec` and `OnStartupSec`); `null` runs on WirePlumber start only |
+| `nixaudio.guard.package` | package | generated `nixaudio-alsa-guard` script | Read-only guard executable |
+| `nixaudio.guard.reserveDevice` | bool | `false` | Let WirePlumber participate in the `org.freedesktop.ReserveDevice1` handshake |
+| `nixaudio.guard.wireplumberConfig` | lines | reservation fragment unless `reserveDevice` | Internal, read-only generated WirePlumber configuration |
+| `nixaudio.guard.toolPath` | list of string | `[ ]` | Command search path supplied by the deployment backend; empty means the plane's native service PATH |
+
+### Realtime limits — `modules/rt.nix`
+
+Not imported by the Home Manager plane.
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixaudio.rt.enable` | bool | `false` | Grant the audio group realtime scheduling limits |
+| `nixaudio.rt.group` | string | `"audio"` | POSIX group name granted the limits; never a gid |
+| `nixaudio.rt.rtprio` | integer 1–99 | `95` | Maximum realtime priority |
+| `nixaudio.rt.nice` | integer −20–0 | `-11` | Most negative nice value |
+| `nixaudio.rt.memlock` | null, positive integer, or `"unlimited"` | `null` | Locked-memory limit in KB |
+| `nixaudio.rt.limitsConfig` | lines | generated | Internal, read-only limits.d content |
+
+### Backend contract — `modules/backend.nix`
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixaudio.backend.enable` | bool | `nixaudio.fabric.enable` | Whether this host needs the local audio graph |
+| `nixaudio.backend.sofFirmware.enable` | bool | `false` | Require Intel Sound Open Firmware for the host's built-in DSP |
+| `nixaudio.want` | attrset | read-only, computed | Semantic contract for a platform backend: `graph`, `sessionPolicy`, `clientProtocols`, `diagnostics`, `firmware` |
+
+The NixOS plane resolves `nixaudio.want` through `lib/nixos-roles.nix` into `services.pipewire`
+options, `alsa-utils` and optional `sof-firmware`. Other planes publish the contract and leave
+resolution to the host hub's backend.
+
+## Validation
+
+Evaluation-time assertions enforce:
+
+- device names are unique, and every `nixaudio.priorities` name resolves to a device;
+- fabric `node` and peer names match `[a-z0-9][a-z0-9-]*`, at least one peer is declared, the node
+  is not its own peer, and peers use distinct `audioPort` values;
+- `nixaudio.fabric.transport.command` is non-empty when the fabric is enabled;
+- a fixed `<number>` queue tolerance is at least two periods, and an `auto<N>` seed is at most
+  250 ms;
+- `fabric.enable` implies `daemon.enable` and `backend.enable`;
+- `nixaudio.rt.group` is declared in `nixiam.posix` when nixiam is composed;
+- on NixOS, `daemon.user` is set when the daemon or tray is enabled, and `guard.user` is set when
+  the guard is enabled.
+
+The fabric warns when `control.port` or any `peers.<name>.audioPort` is at or above 32768, the usual
+ephemeral-port floor.
+
+## Integration with sibling nix repositories
+
+| Repository | Relationship |
+|---|---|
+| `nixpkgs` | Flake input: package set and module library (`nixos-unstable`) |
+| `crane` | Flake input: builds the Rust package from the `cmxr` sources |
+| `system-manager` | Flake input: provides the system-manager module system |
+| `cmxr` | Flake input with `flake = false`, from `https://git.corbet.ch/corbet-fsl/caudio.git`: Rust sources for the daemon, CLI and tray |
+| `nixusb` | Not a flake input; when composed, `nixaudio.devices` derives USB devices from `config.nixusb.devices`, filtered by `nixaudio.usbTag` |
+| `nixiam` | Not a flake input; when composed, `nixaudio.rt` reads `config.nixiam.posix.deviceGroups` and `config.nixiam.posix.groups` |
+| `nixarch` and other host hubs | Not flake inputs and not dependent on this flake's outputs; they resolve the published `nixaudio.want` contract in their own backend |
+
+No sibling `nix*` repository lists this repository as a flake input. The `nixusb`, `nixiam` and
+host-hub relationships are evaluation-time composition or a published data contract, not flake
+dependencies.
+
+## Checks and tests
+
+The flake exposes these `checks.<system>` outputs:
+
+| Check | Verifies |
+|---|---|
+| `rust` | Builds the `cmxr` package; its Cargo unit tests and private D-Bus integration tests run as part of the package build |
+| `rust-package-outputs` | The package exposes `cmxrctl` as `mainProgram`, carries MIT and Apache-2.0 licences, uses thin LTO and stripping, and installs `cmxrctl`, `cmxrd` and `cmxr-tray` |
+| `jacktrip` | Builds the pinned JackTrip package |
+| `architecture` | Evaluated daemon settings contain the declared node, listener, peer addresses, control port, audio port and transport command |
+| `module-package-defaults` | Daemon and tray package defaults equal the flake package on the NixOS, system-manager and Home Manager planes |
+| `daemon-tooling` | The `cmxrd` unit path contains `coreutils`, `pipewire` and `wireplumber` |
+| `guard-tooling` | The guard unit path contains `pipewire`, `jq`, `gawk` and `systemd` |
+| `pipewire-boundary` | The NixOS backend enables PipeWire, WirePlumber and the declared client protocols; `nixaudio.want` has the expected roles; `alsa-utils` is installed and SOF firmware follows `sofFirmware.enable`; unsupported roles are rejected |
+| `live-discovery` | The catalogue contains only local declared devices, with no evaluation-time peer entries |
+| `realtime-projection` | The session user joins the audio groups, PAM limits match the `rt` options, and the system-manager plane writes `limits.d` |
+| `user-unit-safety` | `guard.user` follows `daemon.user`, both daemon and guard units carry `ConditionUser`, and the daemon conflicts with the old `nixaudiod` unit |
+| `arch-plane` | The system-manager plane produces the transport command, `/etc/nixaudio/config.json` and the naming rules |
+| `home-plane` | The Home Manager plane produces the transport command, naming rules, tool paths and daemon `PATH` |
+| `assertions` | The expected evaluation failures: duplicate or self peers, duplicate audio ports, queue limits, disabled daemon with an enabled fabric, and missing backend or guard user |
+
+The checks are built by `nix flake check`; individual outputs can be built with
+`nix build .#checks.<system>.<name>`. The package's `doCheck = true` is what runs the Rust tests
+when `packages.<system>.nixaudio` is built, so the tested object and the packaged object are the
+same derivation.
+
+`experiments/two-node-smoke.sh` is a separate privileged live-media test, not a flake check. It
+requires root and a running PipeWire session, places two JackTrip peers in separate network
+namespaces, links a generated tone through a non-first channel, records the opposite PipeWire port,
+and fails unless the received signal exceeds −30 dBFS. It checks for its required commands and
+PipeWire socket before running.
+
+The guard and health probes are also plain packages, runnable without composing a plane:
+`nix run .#alsa-guard` and `nix run .#fabric-health`.
 
 ## Security boundary
 
-The control manifest protocol and classic JackTrip P2P UDP media are currently unauthenticated and
-unencrypted. Bind and firewall them to a trusted LAN: control is one TCP port per host on an address
-the deployment names, and media is one UDP port per peer pair.
-
-Keep those ports below the kernel's default ephemeral floor of 32768 — 26300 upward in the reference
-deployment. A port inside that range is one the kernel may hand to any process that asks for "any
-port", and if it does so before the daemon binds, the host silently drops out of its circle.
-
-The next transport milestone is pairing plus authenticated, encrypted sessions; it must preserve the
-semantic API and can replace the connection adapter without replacing the UI or local PipeWire
-graph.
-
-## Transport decisions, and what would reopen them
-
-These are written down because each one gets re-argued otherwise, and because the reasoning is
-easier to check than to reconstruct.
-
-### Upstream JackTrip carries the media, and nixaudio does not
-
-nixaudio moves no audio. It reads the PipeWire graph, links ports, and supervises one JackTrip
-process per peer pair. The hard part of a media engine is the jitter buffer, and JackTrip's
-`Regulator` is roughly 1600 lines carrying several years of anti-oscillation work, each patch of
-which exists because a simpler version oscillated. Writing that again is the whole job rather than a
-detail of it.
-
-Reopen it if: latency measured on a real roaming path is dominated by something the Regulator does
-and cannot be configured out of. Note one known limitation — its headroom grows to absorb a rough
-patch and has no decrement in the running loop, so a session that survives a bad minute keeps that
-latency for the life of the process.
-
-### Not roc-toolkit, despite it being the better loss mechanism
-
-`roc-toolkit` (MPL-2.0, packaged in nixpkgs and Arch) is RTP plus real forward error correction:
-Reed-Solomon per RFC 6865 and LDPC-Staircase per RFC 6816, both FECFRAME over UDP. That genuinely
-RECOVERS lost packets, where JackTrip's Regulator only CONCEALS loss by inventing plausible audio.
-On a lossy path ROC is the better mechanism and this is not a criticism of it.
-
-It loses on fit, not on quality:
-
-- It is a media engine, so adopting it means REPLACING JackTrip rather than adding to it — trading a
-  tuned jitter buffer for an untuned one to solve a problem this deployment has not yet measured.
-- It does not deliver what is actually missing. Its public API mentions no encryption, no SRTP and
-  no DTLS, and it does no NAT traversal or peer identity. The connection adapter is still required
-  afterwards, so this is additive work rather than alternative work.
-- FEC costs bytes. Repair packets make the datagram budget tighter at exactly the point where the
-  budget is already the binding constraint (see below).
-
-Reopen it if: measurement from outside the LAN shows LOSS, rather than latency or clock drift, is
-the dominant impairment. That measurement does not exist — the two always-on hosts share a kernel
-and a clock, so nothing observed between them says anything about a real Internet path.
-
-Do NOT reopen the variant where nixaudio carries both engines and switches between them by
-condition. Two media engines is two jitter buffers to tune, and a switch mid-session is itself an
-audible discontinuity — a failure mode added in order to avoid one.
-
-### The datagram budget is the binding constraint
-
-A JackTrip datagram is `redundancy x (16 + period x bytes x channels)` — the header is repeated per
-redundant copy, not amortised across them (`UdpDataProtocol.cpp:558` and `:692` in v3.0.0). At the
-default 128 frames and 16 bits that is 4 channels at redundancy 1 before a ~1140 byte QUIC datagram
-is exceeded, and 2 channels at redundancy 2.
-
-This does not bite today because classic JackTrip is plain UDP, which IP-fragments on a LAN. It
-binds the moment media rides a QUIC datagram, which cannot fragment. Any transport proposal has to
-answer this before it answers anything else.
-
-### Opus does not shorten the road
-
-Measured against the library rather than assumed: in custom (low-latency) mode the encoder refuses
-more than 2 channels at every frame size, `OPUS_SET_INBAND_FEC` returns `OPUS_UNIMPLEMENTED`, and on
-the standard path at 2.5 ms and 5 ms frames no in-band FEC is emitted at all. Decoder-side packet
-loss concealment does work.
-
-So Opus offers concealment, which the Regulator already has, and neither the multichannel nor the
-FEC property that would have justified the change.
-
-## Verification
-
-Build and test on a suitable build host:
-
-```bash
-nix flake check
-nix build .#nixaudio
-nix build .#jacktrip
-```
-
-`experiments/two-node-smoke.sh` is the privileged live-media acceptance test. It gives two real
-JackTrip processes separate Linux network namespaces, routes a generated tone through a non-first
-channel, records the opposite PipeWire port, and fails on silence. Run it on a disposable build
-host with a logged-in PipeWire session; its required tools are listed and checked by the script.
-
-The nixaudio Rust code is `MIT OR Apache-2.0` (see `LICENSE-MIT` and `LICENSE-APACHE`). The pinned JackTrip build remains under its upstream mixed-license
-terms; its own `--version` output identifies the build as LGPL and points to upstream `LICENSE.md`
-for the MIT/GPL portions.
+The peer-control manifest and classic JackTrip P2P media are unauthenticated and unencrypted. The
+control listener is a trusted-network protocol: bind and firewall it accordingly. Control uses one
+TCP port per host; media uses one UDP port per peer pair. Keep both below 32768, the usual
+ephemeral-port floor, or narrow `net.ipv4.ip_local_port_range` on every host in the circle.
 
 ## Mechanism source
 
-The Rust mechanism (daemon, tray, CLI, harness) lives in
-[`cmxr`](https://git.corbet.ch/corbet-fsl/caudio.git) (LGPL-3.0-or-later with
-the linking exception; formerly `caudio`) and is consumed here as the `cmxr`
-flake input. This repository owns the
-NixOS, system-manager, and Home Manager planes, the JackTrip packaging, and
-the checks that bind them to the built package. The binaries and units follow the
-crate (`cmxrd`, `cmxrctl`, `cmxr-tray`); `nixaudio.*` option names, the D-Bus name
-`ch.corbet.NixAudio2` and `/etc/nixaudio/config.json` are unchanged. Activation stops the old
-`nixaudiod` and `nixaudio-tray` user units (`Conflicts=`) before the new ones start.
+The Rust mechanism (daemon, tray, CLI and test harness) is consumed as the `cmxr` flake input from
+`https://git.corbet.ch/corbet-fsl/caudio.git` (formerly `caudio`). This repository owns the NixOS,
+system-manager and Home Manager planes, the JackTrip packaging, and the checks that bind them to the
+built package. The binaries and units follow the crate (`cmxrd`, `cmxrctl`, `cmxr-tray`);
+`nixaudio.*` option names and `/etc/nixaudio/config.json` are owned here. Activation stops the old
+`nixaudiod` and `nixaudio-tray` user units (`Conflicts=`) before the new units start.
 
 ## Licence
 
