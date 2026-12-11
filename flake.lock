@@ -9,11 +9,11 @@
         "rev": "a5b6e54927f376761abffea0fb32702d9ec56a26",
         "revCount": 36,
         "type": "git",
-        "url": "https://git.corbet.ch/corbet-fsl/caudio.git"
+        "url": "https://git.corbet.ch/corbet-libre/cmxr.git"
       },
       "original": {
         "type": "git",
-        "url": "https://git.corbet.ch/corbet-fsl/caudio.git"
+        "url": "https://git.corbet.ch/corbet-libre/cmxr.git"
       }
     },
     "crane": {

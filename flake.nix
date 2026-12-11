@@ -8,7 +8,7 @@
   inputs.system-manager.inputs.nixpkgs.follows = "nixpkgs";
   # Reusable Rust mechanism lives in cmxr, formerly caudio (LGPL). This flake
   # owns the NixOS/system-manager/Home Manager planes that consume it.
-  inputs.cmxr.url = "git+https://git.corbet.ch/corbet-fsl/caudio.git";
+  inputs.cmxr.url = "git+https://git.corbet.ch/corbet-libre/cmxr.git";
   inputs.cmxr.flake = false;
 
   # nixusb is deliberately not a flake input.

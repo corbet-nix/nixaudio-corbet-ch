@@ -239,7 +239,7 @@ ephemeral-port floor.
 | `nixpkgs` | Flake input: package set and module library (`nixos-unstable`) |
 | `crane` | Flake input: builds the Rust package from the `cmxr` sources |
 | `system-manager` | Flake input: provides the system-manager module system |
-| `cmxr` | Flake input with `flake = false`, from `https://git.corbet.ch/corbet-fsl/caudio.git`: Rust sources for the daemon, CLI and tray |
+| `cmxr` | Flake input with `flake = false`, from `https://git.corbet.ch/corbet-libre/cmxr.git`: Rust sources for the daemon, CLI and tray |
 | `nixusb` | Not a flake input; when composed, `nixaudio.devices` derives USB devices from `config.nixusb.devices`, filtered by `nixaudio.usbTag` |
 | `nixiam` | Not a flake input; when composed, `nixaudio.rt` reads `config.nixiam.posix.deviceGroups` and `config.nixiam.posix.groups` |
 | `nixarch` and other host hubs | Not flake inputs and not dependent on this flake's outputs; they resolve the published `nixaudio.want` contract in their own backend |
@@ -293,7 +293,7 @@ ephemeral-port floor, or narrow `net.ipv4.ip_local_port_range` on every host in 
 ## Mechanism source
 
 The Rust mechanism (daemon, tray, CLI and test harness) is consumed as the `cmxr` flake input from
-`https://git.corbet.ch/corbet-fsl/caudio.git` (formerly `caudio`). This repository owns the NixOS,
+`https://git.corbet.ch/corbet-libre/cmxr.git` (formerly `caudio`). This repository owns the NixOS,
 system-manager and Home Manager planes, the JackTrip packaging, and the checks that bind them to the
 built package. The binaries and units follow the crate (`cmxrd`, `cmxrctl`, `cmxr-tray`);
 `nixaudio.*` option names and `/etc/nixaudio/config.json` are owned here. Activation stops the old
