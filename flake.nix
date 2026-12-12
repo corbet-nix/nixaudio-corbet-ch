@@ -3,30 +3,23 @@
   description = "Audio as one declared fleet-wide fact: stable device names from the shared USB inventory, and a many-to-many cross-host device pool addressed by name rather than by address.";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-  inputs.crane.url = "github:ipetkov/crane";
   inputs.system-manager.url = "github:numtide/system-manager";
   inputs.system-manager.inputs.nixpkgs.follows = "nixpkgs";
-  # Reusable Rust mechanism lives in cmxr, formerly caudio (LGPL). This flake
-  # owns the NixOS/system-manager/Home Manager planes that consume it.
-  inputs.cmxr.url = "git+https://git.corbet.ch/corbet-libre/cmxr.git";
-  inputs.cmxr.flake = false;
+  # The reusable Rust mechanism lives in cmxr, formerly caudio (LGPL). Its released programs are fetched by version and
+  # checksum in package.nix; this flake owns the NixOS/system-manager/Home Manager planes that consume them.
 
   # nixusb is deliberately not a flake input.
   #
   # A host that composes nixusb gets stable USB identity from its shared inventory. Peer membership
   # is always explicit nixaudio data: an audio circle must not silently grow whenever a generic
   # network peer appears, and no overlay product is part of the transport contract.
-  outputs = { self, nixpkgs, crane, system-manager, cmxr }:
+  outputs = { self, nixpkgs, system-manager }:
     let
       lib = nixpkgs.lib;
       supportedSystems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = lib.genAttrs supportedSystems;
       pkgsFor = system: import nixpkgs { inherit system; };
-      nixaudioPackageFor = pkgs: import ./package.nix {
-        inherit pkgs;
-        craneLib = crane.mkLib pkgs;
-        cmxrSrc = cmxr;
-      };
+      nixaudioPackageFor = pkgs: import ./package.nix { inherit pkgs; };
       withNixaudioPackage = module: { pkgs, ... }: {
         imports = [ module ];
         _module.args.nixaudioPackage = nixaudioPackageFor pkgs;
@@ -91,7 +84,6 @@
         import ./checks {
           inherit pkgs;
           inherit nixpkgs;
-          cmxrSrc = cmxr;
           nixaudioPackage = nixaudioPackageFor pkgs;
           nixaudioModule = self.nixosModules.nixaudio;
           archModule = self.systemManagerModules.nixaudio;

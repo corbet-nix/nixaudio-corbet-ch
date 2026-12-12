@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-{ pkgs, nixpkgs, nixaudioPackage, nixaudioModule, archModule, homeModule, cmxrSrc }:
+{ pkgs, nixpkgs, nixaudioPackage, nixaudioModule, archModule, homeModule }:
 let
   lib = nixpkgs.lib;
   nixosRoles = import ../lib/nixos-roles.nix { inherit lib pkgs; };
-  cargoManifest = builtins.fromTOML (builtins.readFile "${cmxrSrc}/Cargo.toml");
 
   nixusbStub = { lib, ... }: {
     options.nixusb.devices = lib.mkOption {
@@ -155,21 +154,15 @@ let
     pkgs.runCommand "nixaudio-${name}" { } "touch $out";
 in
 {
-  # Building this derivation compiles every binary and runs the crate's unit and private-D-Bus
-  # integration tests. Keep it as the primary Rust check: the package and the tested object must
-  # never drift into two independently configured Cargo builds.
+  # The package is the released programs of cmxr, fetched by version and checksum: building it fetches the three files and runs
+  # `cmxrctl --version` against the version the package names. The cmxr repository runs its own tests when a release is built.
   rust = nixaudioPackage;
 
-  # Crane installs binaries from Cargo's JSON build log, not through buildRustPackage's install
-  # hook. Assert the public package surface explicitly so a packaging migration cannot stay green
-  # after silently dropping the daemon or tray while the library tests still pass.
+  # Assert the public package surface explicitly so a packaging change cannot stay green after silently dropping the daemon or
+  # the tray.
   rust-package-outputs =
     assert nixaudioPackage.meta.mainProgram == "cmxrctl";
-    assert builtins.elem pkgs.lib.licenses.mit nixaudioPackage.meta.license;
-    assert builtins.elem pkgs.lib.licenses.asl20 nixaudioPackage.meta.license;
-    assert cargoManifest.profile.release.lto == "thin";
-    assert cargoManifest.profile.release.strip;
-    assert nixaudioPackage ? cargoArtifacts;
+    assert builtins.elem pkgs.lib.licenses.lgpl3Only nixaudioPackage.meta.license;
     pkgs.runCommand "nixaudio-rust-package-outputs" { } ''
       set -euo pipefail
       for program in cmxrctl cmxrd cmxr-tray; do
@@ -196,7 +189,7 @@ in
   );
 
   # These are the public module entry points an external consumer imports. None receives a package
-  # through specialArgs here; the flake export must capture the Crane-built default itself, exactly
+  # through specialArgs here; the flake export must capture the released default itself, exactly
   # as the former direct package.nix import did for callers.
   module-package-defaults = check "module-package-defaults" (
     toString nixos.config.nixaudio.daemon.package == toString nixaudioPackage

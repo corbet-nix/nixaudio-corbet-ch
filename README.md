@@ -5,7 +5,7 @@ stable semantic name, joins several hosts' PipeWire graphs into one pool address
 supervises the upstream JackTrip processes that carry the media between peers. The repository
 contains the NixOS, system-manager and Home Manager modules, the pinned JackTrip package, and the
 checks that bind the modules to the built package. The Rust daemon, CLI and tray are not in this
-repository; they are built from the `cmxr` flake input.
+repository; this flake deploys their released binaries.
 
 A local session remains an ordinary PipeWire/WirePlumber session. Audio travels
 `application -> local PipeWire -> JackTrip -> UDP -> JackTrip -> remote PipeWire -> output`, with one
@@ -19,7 +19,7 @@ JackTrip process per peer pair.
 | `system-manager/` | system-manager projection: host-level `/etc` files |
 | `home/` | Home Manager projection: user-session files and units |
 | `lib/nixos-roles.nix` | Resolution of the `nixaudio.want` contract against nixpkgs |
-| `package.nix` | Crane build of the Rust package from the `cmxr` input |
+| `package.nix` | The released `cmxr` programs, fetched by version and checksum (nothing is compiled here) |
 | `jacktrip-package.nix` | Source-pinned headless build of upstream JackTrip 3.0.0 |
 | `checks/` | Flake checks |
 | `experiments/`, `studies/`, `BEHAVIORS.md` | Measured results, design notes and product goals |
@@ -237,9 +237,8 @@ ephemeral-port floor.
 | Repository | Relationship |
 |---|---|
 | `nixpkgs` | Flake input: package set and module library (`nixos-unstable`) |
-| `crane` | Flake input: builds the Rust package from the `cmxr` sources |
 | `system-manager` | Flake input: provides the system-manager module system |
-| `cmxr` | Flake input with `flake = false`, from `https://git.corbet.ch/corbet-libre/cmxr.git`: Rust sources for the daemon, CLI and tray |
+| `cmxr` | Not a flake input: the release `v<version>` of `https://git.corbet.ch/corbet-libre/cmxr` holds the static `cmxrd`, `cmxrctl` and `cmxr-tray` binaries (x86_64 Linux today); `package.nix` fetches them by version and checksum |
 | `nixusb` | Not a flake input; when composed, `nixaudio.devices` derives USB devices from `config.nixusb.devices`, filtered by `nixaudio.usbTag` |
 | `nixiam` | Not a flake input; when composed, `nixaudio.rt` reads `config.nixiam.posix.deviceGroups` and `config.nixiam.posix.groups` |
 | `nixarch` and other host hubs | Not flake inputs and not dependent on this flake's outputs; they resolve the published `nixaudio.want` contract in their own backend |
@@ -254,8 +253,8 @@ The flake exposes these `checks.<system>` outputs:
 
 | Check | Verifies |
 |---|---|
-| `rust` | Builds the `cmxr` package; its Cargo unit tests and private D-Bus integration tests run as part of the package build |
-| `rust-package-outputs` | The package exposes `cmxrctl` as `mainProgram`, carries MIT and Apache-2.0 licences, uses thin LTO and stripping, and installs `cmxrctl`, `cmxrd` and `cmxr-tray` |
+| `rust` | Fetches the released `cmxr` programs and checks that `cmxrctl --version` names the packaged version; the cmxr repository runs its own Cargo tests when it builds a release |
+| `rust-package-outputs` | The package exposes `cmxrctl` as `mainProgram`, carries the LGPL licence of cmxr, and installs `cmxrctl`, `cmxrd` and `cmxr-tray` |
 | `jacktrip` | Builds the pinned JackTrip package |
 | `architecture` | Evaluated daemon settings contain the declared node, listener, peer addresses, control port, audio port and transport command |
 | `module-package-defaults` | Daemon and tray package defaults equal the flake package on the NixOS, system-manager and Home Manager planes |
@@ -292,10 +291,12 @@ ephemeral-port floor, or narrow `net.ipv4.ip_local_port_range` on every host in 
 
 ## Mechanism source
 
-The Rust mechanism (daemon, tray, CLI and test harness) is consumed as the `cmxr` flake input from
-`https://git.corbet.ch/corbet-libre/cmxr.git` (formerly `caudio`). This repository owns the NixOS,
+The Rust mechanism (daemon, tray, CLI and test harness) lives in `https://git.corbet.ch/corbet-libre/cmxr`
+(formerly `caudio`); this repository deploys its released binaries and compiles nothing of it. To move to a
+new release, change `version` and the three hashes in `package.nix` together. The release holds x86_64 Linux
+only: on `aarch64-linux` the package evaluates but its build stops and says so. This repository owns the NixOS,
 system-manager and Home Manager planes, the JackTrip packaging, and the checks that bind them to the
-built package. The binaries and units follow the crate (`cmxrd`, `cmxrctl`, `cmxr-tray`);
+packaged programs. The binaries and units follow the crate (`cmxrd`, `cmxrctl`, `cmxr-tray`);
 `nixaudio.*` option names and `/etc/nixaudio/config.json` are owned here. Activation stops the old
 `nixaudiod` and `nixaudio-tray` user units (`Conflicts=`) before the new units start.
 

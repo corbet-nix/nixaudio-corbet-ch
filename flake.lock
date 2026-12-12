@@ -1,36 +1,5 @@
 {
   "nodes": {
-    "cmxr": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1796537500,
-        "narHash": "sha256-vG4Aez9Ua3OoK7Qxzd7sKaM2GZ7mYtFHlwm3J4lQg4E=",
-        "ref": "refs/heads/main",
-        "rev": "a5b6e54927f376761abffea0fb32702d9ec56a26",
-        "revCount": 36,
-        "type": "git",
-        "url": "https://git.corbet.ch/corbet-libre/cmxr.git"
-      },
-      "original": {
-        "type": "git",
-        "url": "https://git.corbet.ch/corbet-libre/cmxr.git"
-      }
-    },
-    "crane": {
-      "locked": {
-        "lastModified": 1796168165,
-        "narHash": "sha256-YWX0RjFUUEPLpV0YAtHc9YNWkcR8Y7RDJ97E5Dmo5gE=",
-        "owner": "ipetkov",
-        "repo": "crane",
-        "rev": "5b11710bb76ad7a97764dc630775a89d34d8c019",
-        "type": "github"
-      },
-      "original": {
-        "owner": "ipetkov",
-        "repo": "crane",
-        "type": "github"
-      }
-    },
     "flake-compat": {
       "flake": false,
       "locked": {
@@ -138,8 +107,6 @@
     },
     "root": {
       "inputs": {
-        "cmxr": "cmxr",
-        "crane": "crane",
         "nixpkgs": "nixpkgs",
         "system-manager": "system-manager"
       }
