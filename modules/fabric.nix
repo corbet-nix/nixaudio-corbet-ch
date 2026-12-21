@@ -3,7 +3,6 @@
 { lib, config, pkgs, ... }:
 let
   cfg = config.nixaudio.fabric;
-  jacktrip = import ../jacktrip-package.nix { inherit pkgs; };
   audioPorts = map (peer: peer.audioPort) (lib.attrValues cfg.peers);
   duplicateAudioPorts = lib.length audioPorts != lib.length (lib.unique audioPorts);
   validMember = name: builtins.match "[a-z0-9][a-z0-9-]*" name != null;
@@ -130,8 +129,8 @@ in
     transport = {
       package = lib.mkOption {
         type = lib.types.package;
-        default = jacktrip;
-        defaultText = lib.literalExpression "the pinned upstream JackTrip release";
+        default = pkgs.jacktrip;
+        defaultText = lib.literalExpression "nixpkgs' jacktrip package";
         description = "Upstream JackTrip package used for cross-host real-time media.";
       };
 
@@ -251,12 +250,12 @@ in
       floorMs = period: (2000 * period + cfg.transport.sampleRate - 1) / cfg.transport.sampleRate;
       links = [{ name = "transport"; inherit (cfg.transport) queue period; }]
         ++ lib.mapAttrsToList
-          (name: peer: {
-            name = "peers.${name}.transport";
-            queue = if peer.transport.queue != null then peer.transport.queue else cfg.transport.queue;
-            period = if peer.transport.period != null then peer.transport.period else cfg.transport.period;
-          })
-          cfg.peers;
+        (name: peer: {
+          name = "peers.${name}.transport";
+          queue = if peer.transport.queue != null then peer.transport.queue else cfg.transport.queue;
+          period = if peer.transport.period != null then peer.transport.period else cfg.transport.period;
+        })
+        cfg.peers;
     in
     lib.concatMap
       (link: [

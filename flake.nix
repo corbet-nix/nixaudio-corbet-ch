@@ -71,7 +71,7 @@
         in
         {
           nixaudio = nixaudioPackageFor pkgs;
-          jacktrip = import ./jacktrip-package.nix { inherit pkgs; };
+          jacktrip = pkgs.jacktrip;
           alsa-guard = moduleEval.config.nixaudio.guard.package;
           fabric-health = moduleEval.config.nixaudio.fabric.healthCheck;
           default = self.packages.${system}.nixaudio;

@@ -20,7 +20,7 @@ JackTrip process per peer pair.
 | `home/` | Home Manager projection: user-session files and units |
 | `lib/nixos-roles.nix` | Resolution of the `nixaudio.want` contract against nixpkgs |
 | `package.nix` | The released `cmxr` programs, fetched by version and checksum (nothing is compiled here) |
-| `jacktrip-package.nix` | Source-pinned headless build of upstream JackTrip 3.0.0 |
+| `pkgs.jacktrip` | nixpkgs prebuilt JackTrip 3.0.0, used headless by the fabric |
 | `checks/` | Flake checks |
 | `experiments/`, `studies/`, `BEHAVIORS.md` | Measured results, design notes and product goals |
 
@@ -33,7 +33,7 @@ JackTrip process per peer pair.
 | `homeManagerModules.nixaudio` (alias `homeManagerModules.default`) | Home Manager plane: user service, tray and user config |
 | `lib.nixosRoles` | Pure helper resolving the `nixaudio.want` contract against a package set |
 | `packages.<system>.nixaudio` | Default package: `cmxrd`, `cmxrctl` and `cmxr-tray` |
-| `packages.<system>.jacktrip` | Pinned upstream JackTrip 3.0.0 |
+| `packages.<system>.jacktrip` | nixpkgs JackTrip 3.0.0 (prebuilt) |
 | `packages.<system>.alsa-guard` | Generated `nixaudio-alsa-guard` probe |
 | `packages.<system>.fabric-health` | Generated `nixaudio-health` probe |
 | `packages.<system>.default` | Alias for `nixaudio` |
@@ -255,7 +255,7 @@ The flake exposes these `checks.<system>` outputs:
 |---|---|
 | `rust` | Fetches the released `cmxr` programs and checks that `cmxrctl --version` names the packaged version; the cmxr repository runs its own Cargo tests when it builds a release |
 | `rust-package-outputs` | The package exposes `cmxrctl` as `mainProgram`, carries the LGPL licence of cmxr, and installs `cmxrctl`, `cmxrd` and `cmxr-tray` |
-| `jacktrip` | Builds the pinned JackTrip package |
+| `jacktrip` | Builds the nixpkgs JackTrip package |
 | `architecture` | Evaluated daemon settings contain the declared node, listener, peer addresses, control port, audio port and transport command |
 | `module-package-defaults` | Daemon and tray package defaults equal the flake package on the NixOS, system-manager and Home Manager planes |
 | `daemon-tooling` | The `cmxrd` unit path contains `coreutils`, `pipewire` and `wireplumber` |

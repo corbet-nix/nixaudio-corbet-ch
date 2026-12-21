@@ -171,7 +171,7 @@ in
       touch "$out"
     '';
 
-  jacktrip = import ../jacktrip-package.nix { inherit pkgs; };
+  jacktrip = pkgs.jacktrip;
 
   architecture = check "architecture" (
     nixos.config.nixaudio.daemon.settings.node == "alpha"
