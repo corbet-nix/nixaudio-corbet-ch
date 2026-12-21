@@ -269,9 +269,9 @@ The flake exposes these `checks.<system>` outputs:
 | `assertions` | The expected evaluation failures: duplicate or self peers, duplicate audio ports, queue limits, disabled daemon with an enabled fabric, and missing backend or guard user |
 
 The checks are built by `nix flake check`; individual outputs can be built with
-`nix build .#checks.<system>.<name>`. The package's `doCheck = true` is what runs the Rust tests
-when `packages.<system>.nixaudio` is built, so the tested object and the packaged object are the
-same derivation.
+`nix build .#checks.<system>.<name>`. Building `packages.<system>.nixaudio` fetches the released
+binaries by version and checksum and runs `doInstallCheck = true` (`cmxrctl --version` against
+the packaged version); the `cmxr` repository runs its own Cargo tests when building a release.
 
 `experiments/two-node-smoke.sh` is a separate privileged live-media test, not a flake check. It
 requires root and a running PipeWire session, places two JackTrip peers in separate network
@@ -302,4 +302,4 @@ packaged programs. The binaries and units follow the crate (`cmxrd`, `cmxrctl`, 
 
 ## Licence
 
-Outbound licence of the Nix code in this repository is `MIT OR Apache-2.0`. See `LICENSE-MIT` and `LICENSE-APACHE`; every source file carries `SPDX-License-Identifier: MIT OR Apache-2.0`. The Rust sources consumed via the `cmxr` input carry their own FSL-1.1-ALv2 licence from that repository.
+Outbound licence of the Nix code in this repository is `MIT OR Apache-2.0`. See `LICENSE-MIT` and `LICENSE-APACHE`; every source file carries `SPDX-License-Identifier: MIT OR Apache-2.0`. The released `cmxr` binaries fetched by `package.nix` carry `cmxr`'s own `LGPL-3.0-or-later WITH LGPL-3.0-linking-exception` licence from that repository.
